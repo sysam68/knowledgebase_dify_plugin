@@ -230,24 +230,186 @@ class BaseKnowledgebaseTool(Tool):
 
         return metadata
 
-    def _build_optional_document_fields(self, tool_parameters: Mapping[str, Any]) -> dict[str, Any]:
-        document_fields: dict[str, Any] = {}
-
-        doc_metadata = self._parse_optional_json_parameter(
+    def _parse_doc_metadata_entries(self, tool_parameters: Mapping[str, Any]) -> list[dict[str, Any]]:
+        raw_doc_metadata = self._parse_optional_json_parameter(
             tool_parameters.get("doc_metadata"),
             parameter_name="doc_metadata",
         )
-        if doc_metadata is not None:
-            document_fields["doc_metadata"] = doc_metadata
+        if raw_doc_metadata is None:
+            return []
 
-        attachment = self._parse_optional_json_parameter(
-            tool_parameters.get("attachment"),
-            parameter_name="attachment",
+        if isinstance(raw_doc_metadata, dict):
+            if "metadata_list" in raw_doc_metadata:
+                raw_doc_metadata = raw_doc_metadata["metadata_list"]
+            else:
+                raw_doc_metadata = [
+                    {"name": name, "value": value}
+                    for name, value in raw_doc_metadata.items()
+                ]
+
+        if not isinstance(raw_doc_metadata, list):
+            raise ValueError("doc_metadata must decode to an array or object")
+
+        entries: list[dict[str, Any]] = []
+        for item in raw_doc_metadata:
+            if not isinstance(item, dict):
+                raise ValueError("Each doc_metadata entry must be an object")
+
+            entry_id = item.get("id")
+            entry_name = self._normalize_optional_string(item.get("name"))
+            if not entry_name:
+                raise ValueError("Each doc_metadata entry requires a non-empty name")
+
+            if entry_id is not None and not isinstance(entry_id, str):
+                raise ValueError("doc_metadata entry id must be a string when provided")
+
+            entry_type = self._normalize_optional_string(item.get("type"))
+            if entry_type and entry_type not in {"string", "number", "time"}:
+                raise ValueError("doc_metadata entry type must be one of ['number', 'string', 'time']")
+
+            value = item.get("value")
+            if isinstance(value, bool):
+                raise ValueError("doc_metadata entry value cannot be a boolean")
+            if value is not None and not isinstance(value, (str, int, float)):
+                raise ValueError("doc_metadata entry value must be a string, number, or null")
+
+            entries.append(
+                {
+                    "id": entry_id.strip() if isinstance(entry_id, str) and entry_id.strip() else None,
+                    "name": entry_name,
+                    "type": entry_type,
+                    "value": value,
+                }
+            )
+
+        return entries
+
+    @staticmethod
+    def _infer_metadata_type(value: Any) -> str | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return "number"
+        if isinstance(value, str):
+            return "string"
+        return None
+
+    def _list_metadata_fields(self, dataset_base_url: str, headers: dict[str, str]) -> dict[str, dict[str, Any]]:
+        response = self._request(
+            "get",
+            f"{dataset_base_url}/metadata",
+            headers=headers,
+            retry_on_status=True,
         )
-        if attachment is not None:
-            document_fields["attachment"] = attachment
+        self._raise_for_status(response, "Failed to list metadata fields")
 
-        return document_fields
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("Unexpected metadata response format")
+
+        doc_metadata = payload.get("doc_metadata")
+        if not isinstance(doc_metadata, list):
+            return {}
+
+        metadata_by_name: dict[str, dict[str, Any]] = {}
+        for item in doc_metadata:
+            if not isinstance(item, dict):
+                continue
+            field_id = item.get("id")
+            field_name = item.get("name")
+            if isinstance(field_id, str) and field_id.strip() and isinstance(field_name, str) and field_name.strip():
+                metadata_by_name[field_name.strip()] = item
+
+        return metadata_by_name
+
+    def _create_metadata_field(
+        self,
+        dataset_base_url: str,
+        headers: dict[str, str],
+        *,
+        name: str,
+        field_type: str,
+    ) -> dict[str, Any]:
+        response = self._request(
+            "post",
+            f"{dataset_base_url}/metadata",
+            headers=headers,
+            json={"name": name, "type": field_type},
+            retry_on_status=True,
+        )
+        self._raise_for_status(response, f"Failed to create metadata field '{name}'")
+
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("Unexpected metadata field creation response format")
+        return payload
+
+    def _apply_document_metadata(
+        self,
+        *,
+        dataset_base_url: str,
+        headers: dict[str, str],
+        document_id: str | None,
+        metadata_entries: list[dict[str, Any]],
+    ) -> None:
+        if not metadata_entries:
+            return
+        if not document_id:
+            raise RuntimeError("Document metadata cannot be applied because the document_id could not be resolved")
+
+        metadata_by_name = self._list_metadata_fields(dataset_base_url, headers)
+        metadata_list: list[dict[str, Any]] = []
+
+        for entry in metadata_entries:
+            field_id = entry["id"]
+            field_name = entry["name"]
+            field_value = entry["value"]
+
+            if not field_id:
+                existing_field = metadata_by_name.get(field_name)
+                if existing_field:
+                    field_id = existing_field["id"]
+                else:
+                    field_type = entry["type"] or self._infer_metadata_type(field_value)
+                    if not field_type:
+                        raise ValueError(
+                            f"doc_metadata entry '{field_name}' requires a type when the metadata field does not already exist"
+                        )
+                    created_field = self._create_metadata_field(
+                        dataset_base_url,
+                        headers,
+                        name=field_name,
+                        field_type=field_type,
+                    )
+                    field_id = created_field.get("id")
+                    if not isinstance(field_id, str) or not field_id.strip():
+                        raise RuntimeError(f"Metadata field '{field_name}' was created without a valid id")
+                    metadata_by_name[field_name] = created_field
+
+            metadata_list.append(
+                {
+                    "id": field_id,
+                    "name": field_name,
+                    "value": field_value,
+                }
+            )
+
+        response = self._request(
+            "post",
+            f"{dataset_base_url}/documents/metadata",
+            headers=headers,
+            json={
+                "operation_data": [
+                    {
+                        "document_id": document_id,
+                        "metadata_list": metadata_list,
+                        "partial_update": True,
+                    }
+                ]
+            },
+            retry_on_status=True,
+        )
+        self._raise_for_status(response, "Failed to update document metadata")
 
     def _determine_operation(
         self,

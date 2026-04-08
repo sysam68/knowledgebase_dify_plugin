@@ -172,23 +172,10 @@ parameters:
       ja_JP: ドキュメントメタデータ
       zh_Hans: 文档元数据
     human_description:
-      en_US: Optional JSON string forwarded to Dify as doc_metadata
-      ja_JP: Dify の doc_metadata として転送する任意の JSON 文字列
-      zh_Hans: 作为 doc_metadata 透传给 Dify 的可选 JSON 字符串
-    llm_description: optional JSON string forwarded to Dify as doc_metadata
-    form: llm
-  - name: attachment
-    type: string
-    required: false
-    label:
-      en_US: Attachment
-      ja_JP: 添付情報
-      zh_Hans: 附件
-    human_description:
-      en_US: Optional JSON string forwarded to Dify as attachment
-      ja_JP: Dify の attachment として転送する任意の JSON 文字列
-      zh_Hans: 作为 attachment 透传给 Dify 的可选 JSON 字符串
-    llm_description: optional JSON string forwarded to Dify as attachment
+      en_US: Optional JSON metadata definitions and values; the plugin creates missing metadata fields and assigns values after document upload
+      ja_JP: 任意の JSON メタデータ定義と値。プラグインが不足するメタデータ項目を作成し、アップロード後に値を設定します
+      zh_Hans: 可选 JSON 元数据定义和值；插件会创建缺失的元数据字段，并在上传后写入值
+    llm_description: optional JSON metadata entries; the plugin creates missing metadata fields and updates the uploaded document metadata
     form: llm
   - name: timeout_seconds
     type: number

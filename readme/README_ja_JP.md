@@ -1,7 +1,7 @@
 # knowledgebase_update
 
 **Author:** r3-yamauchi  
-**Version:** 0.0.2  
+**Version:** 0.0.3  
 **Type:** tool
 
 ## 概要

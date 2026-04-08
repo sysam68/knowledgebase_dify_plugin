@@ -1,4 +1,4 @@
-version: 0.0.2
+version: 0.0.3
 type: plugin
 author: r3-yamauchi
 name: knowledgebase_update
@@ -8,7 +8,7 @@ label:
   zh_Hans: 文件上传到知识库
   pt_BR: Upload de Arquivo para Base de Conhecimento
 description:
-  en_US: Upload text or files to Dify's knowledge base with UPSERT by name, optional document metadata, and optional attachment passthrough
+  en_US: Upload text or files to Dify's knowledge base with UPSERT by name and optional document metadata management
   ja_JP: ワークフロー内でコンテンツ(PDF,TXT,DOCX,Markdown等)をDifyのナレッジベースへ直接登録します。
   zh_Hans: 通过API将各种文件类型(PDF,TXT,DOCX,Markdown等)直接上传到Dify知识库
   pt_BR: Faça upload de vários tipos de arquivos (PDF, TXT, DOCX, Markdown, etc.) diretamente para a base de conhecimento do Dify via API
@@ -22,7 +22,7 @@ plugins:
   tools:
     - provider/provider.yaml
 meta:
-  version: 0.0.2
+  version: 0.0.3
   arch:
     - amd64
     - arm64

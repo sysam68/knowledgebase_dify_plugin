@@ -1,14 +1,14 @@
 # knowledgebase_update
 
 **Author:** r3-yamauchi  
-**Version:** 0.0.2  
+**Version:** 0.0.3  
 **Type:** tool
 
 English | [Japanese](https://github.com/r3-yamauchi/dify-knowledgebase-update-plugin/blob/main/readme/README_ja_JP.md)
 
 ## Description
 
-`knowledgebase_update` adds two focused tools to your Dify workspace: `Upload Text as KB Document` (`update`) and `Upload File as KB Document` (`upload`). They let you register documents in a knowledge base dataset without writing HTTP requests. Both tools wrap Dify's knowledge APIs, handling validation, UPSERT behaviour, optional document metadata, optional attachment passthrough, and chunking configuration for you.
+`knowledgebase_update` adds two focused tools to your Dify workspace: `Upload Text as KB Document` (`update`) and `Upload File as KB Document` (`upload`). They let you register documents in a knowledge base dataset without writing HTTP requests. Both tools wrap Dify's knowledge APIs, handling validation, UPSERT behaviour, optional document metadata management, and chunking configuration for you.
 
 The source code of this plugin is available in the [GitHub repository](https://github.com/r3-yamauchi/dify-knowledgebase-update-plugin).
 
@@ -21,7 +21,7 @@ The source code of this plugin is available in the [GitHub repository](https://g
 - Target documents by ID with the optional `document_id` parameter, ensuring updates land on the intended record.
 - Perform document UPSERTs by searching for matching names before issuing updates.
 - Share validation of indexing options and `process_rule` JSON across both tools for consistent behaviour.
-- Forward optional `doc_metadata` and `attachment` JSON payloads to Dify without local schema enforcement.
+- Manage optional document metadata after upload by calling Dify's metadata APIs to create missing fields and assign values to the uploaded document.
 - Enforce compatible chunking and language combinations so that Q&A mode always includes a language hint.
 - Surface clear error hints for common HTTP responses and log each operation outcome for auditability.
 - Honour document names: when `name` is provided it is stored and used (case-insensitively) to find existing documents even when `document_id` is omitted.
@@ -63,8 +63,7 @@ The plugin ships two tools that share the same validation and UPSERT logic:
 | `doc_form` | ❌ | – | Chunking strategy (`text_model`, `hierarchical_model`, or `qa_model`). |
 | `doc_language` | ❌ | – | Document language hint. Required when `doc_form` is `qa_model`; otherwise must be omitted. |
 | `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. |
-| `doc_metadata` | ❌ | – | Optional JSON string forwarded to Dify as `doc_metadata`. Use it to assign custom document metadata supported by the target dataset. |
-| `attachment` | ❌ | – | Optional JSON string forwarded to Dify as `attachment` without local enrichment or validation. |
+| `doc_metadata` | ❌ | – | Optional JSON string describing metadata entries. The plugin ensures fields exist via Dify's metadata API, then assigns values to the created/updated document. |
 | `timeout_seconds` | ❌ | – | Per-tool timeout in seconds; falls back to the provider value when omitted. |
 | `retry_attempts` | ❌ | – | Per-tool retry count for network errors and 5xx responses; defaults to the provider setting. |
 
@@ -82,8 +81,7 @@ If `name` is omitted for the file tool and no filename can be derived from the f
 | `doc_form` | ❌ | – | Chunking strategy (`text_model`, `hierarchical_model`, or `qa_model`). |
 | `doc_language` | ❌ | – | Document language hint. Required when `doc_form` is `qa_model`; otherwise must be omitted. |
 | `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. |
-| `doc_metadata` | ❌ | – | Optional JSON string forwarded to Dify as `doc_metadata`. Use it to assign custom document metadata supported by the target dataset. |
-| `attachment` | ❌ | – | Optional JSON string forwarded to Dify as `attachment` without local enrichment or validation. |
+| `doc_metadata` | ❌ | – | Optional JSON string describing metadata entries. The plugin ensures fields exist via Dify's metadata API, then assigns values to the created/updated document. |
 | `timeout_seconds` | ❌ | – | Per-tool timeout in seconds; falls back to the provider value when omitted. |
 | `retry_attempts` | ❌ | – | Per-tool retry count for network errors and 5xx responses; defaults to the provider setting. |
 
@@ -92,10 +90,11 @@ If `name` is omitted for the file tool and no filename can be derived from the f
 
 1. Read `api_uri` / `api_secret` from provider credentials and assert `dataset_id` is present in tool parameters.  
 2. Validate required content inputs (`text` for `update`, `file` for `upload`).  
-3. Parse `process_rule`, `doc_metadata`, and `attachment` JSON inputs; verify mode-specific requirements for chunking.  
+3. Parse `process_rule` and `doc_metadata` JSON inputs; verify mode-specific requirements for chunking.  
 4. If `document_id` is provided, update the document directly; otherwise look up by `name` (case-insensitive) to decide whether to update or create. When `name` has no extension, the source file extension is appended before uploading so Dify receives a valid filename.  
-5. Call the corresponding Dify endpoint (`create-by-text` / `update-by-text` or `create-by-file` / `update-by-file`) with the prepared payload, including optional `doc_metadata` and `attachment` when present.  
-6. Return the JSON response with helpful defaults (`operation`, fallback `document.id` when absent).
+5. Call the corresponding Dify endpoint (`create-by-text` / `update-by-text` or `create-by-file` / `update-by-file`) with the prepared payload.  
+6. If `doc_metadata` is present, call Dify metadata APIs to create missing metadata fields and assign values to the created/updated document.  
+7. Return the JSON response with helpful defaults (`operation`, fallback `document.id` when absent).
 
 ## Usage Example
 
@@ -115,8 +114,7 @@ nodes:
       name: "Customer Policy"
       indexing_technique: "high_quality"
       process_rule: '{"mode": "automatic"}'
-      doc_metadata: '[{"name":"source","value":"portal"},{"name":"department","value":"support"}]'
-      attachment: '{"type":"file","id":"attachment-123"}'
+      doc_metadata: '[{"name":"source","type":"string","value":"portal"},{"name":"priority","type":"number","value":2}]'
 ```
 
 ```yaml
@@ -130,8 +128,7 @@ nodes:
       text: "{{workflow.outputs.summary}}"
       indexing_technique: "economy"
       process_rule: '{"mode": "automatic"}'
-      doc_metadata: '[{"name":"category","value":"report"},{"name":"period","value":"weekly"}]'
-      attachment: '{"type":"link","url":"https://example.internal/reports/weekly"}'
+      doc_metadata: '[{"name":"category","type":"string","value":"report"},{"name":"period","type":"string","value":"weekly"}]'
 ```
 
 The tool returns the JSON payload produced by Dify, including the detected `operation` and `document.id`.
@@ -143,13 +140,17 @@ The tool returns the JSON payload produced by Dify, including the detected `oper
 - **Document name is required** – The `update` tool always needs `name`; the `upload` tool can infer it from the file metadata when omitted.  
 - **Document ID not found** – When `document_id` is provided but the dataset does not contain it, the tool raises an error before sending the update.  
 - **Invalid JSON format for process_rule** – Check quoting/escaping; the plugin expects a valid JSON string.  
-- **Invalid JSON format for doc_metadata / attachment** – These parameters must contain valid JSON when passed as strings.  
+- **Invalid JSON format for doc_metadata** – This parameter must contain valid JSON when passed as a string.  
+- **Missing metadata type for a new field** – If a metadata field does not already exist in the dataset and its type cannot be inferred from the provided value, include `"type": "string"`, `"number"`, or `"time"` in the entry.  
 - **Failed to create/update document: ...** – Review the Dify response for details (e.g. dataset ID mismatch, file too large, permission error).
+- **Failed to list/create/update metadata** – Ensure the API key can manage knowledge base metadata and that the metadata payload matches Dify's field types.  
 - **doc_language can only be provided when doc_form is set to qa_model** – Adjust the chunking mode or remove the language hint.  
 - **HTTP 401/403/404** – The plugin now adds hints to these errors; verify credentials, permissions, or dataset IDs according to the message.
 - **Request rejected: Verify payload fields and formats** – Ensure the uploaded filename includes a valid extension. The tool appends the original file's extension when `name` omits it; double-check that the provided name or the source file includes one.  
 
-`attachment` is intentionally handled as a passthrough field. The plugin only performs minimal JSON parsing and leaves attachment semantics and validation to the Dify API.
+`doc_metadata` accepts either:
+- an array of entries like `[{"name":"author","type":"string","value":"Ada"}]`
+- an object map like `{"author":"Ada","score":3}` when the corresponding metadata fields already exist, or when the plugin can infer the type from the value (`string` or `number`)
 
 ## Privacy Policy
 

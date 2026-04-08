@@ -61,10 +61,12 @@ class BaseToolHarness(BaseKnowledgebaseTool):
     pass
 
 
-class UpdateToolHarness(UpdateTool):
+class MetadataAwareMixin:
     def __init__(self) -> None:
-        super().__init__()
         self.captured_json = None
+        self.captured_files = None
+        self.metadata_create_payloads: list[dict] = []
+        self.metadata_update_payloads: list[dict] = []
 
     def _prepare_context(self, tool_parameters):  # noqa: ANN001
         return types.SimpleNamespace(
@@ -73,68 +75,84 @@ class UpdateToolHarness(UpdateTool):
             dataset_id="dataset-1",
             api_origin="https://example.test",
         )
+
+    def _request(self, method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
+        if url.endswith("/metadata") and method == "get":
+            return DummyResponse({"doc_metadata": [{"id": "meta-existing", "name": "category", "type": "string"}]})
+
+        if url.endswith("/metadata") and method == "post":
+            if kwargs.get("json", {}).get("operation_data"):
+                self.metadata_update_payloads.append(kwargs["json"])
+                return DummyResponse({"result": "success"})
+            self.metadata_create_payloads.append(kwargs["json"])
+            return DummyResponse({"id": "meta-created", "name": kwargs["json"]["name"], "type": kwargs["json"]["type"]})
+
+        raise AssertionError(f"Unexpected request: {method} {url}")
+
+
+class UpdateToolHarness(MetadataAwareMixin, UpdateTool):
+    def __init__(self) -> None:
+        UpdateTool.__init__(self)
+        MetadataAwareMixin.__init__(self)
 
     def _determine_operation(self, *args, **kwargs):  # noqa: ANN002, ANN003
         return "create", "https://example.test/v1/datasets/dataset-1/document/create-by-text", None
 
     def _request(self, method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
-        self.captured_json = kwargs.get("json")
-        return DummyResponse({"document": {"id": "doc-1"}})
+        if url.endswith("/document/create-by-text"):
+            self.captured_json = kwargs.get("json")
+            return DummyResponse({"document": {"id": "doc-1"}})
+        return MetadataAwareMixin._request(self, method, url, retry_on_status=retry_on_status, **kwargs)
 
 
-class UploadToolHarness(UploadTool):
+class UploadToolHarness(MetadataAwareMixin, UploadTool):
     def __init__(self) -> None:
-        super().__init__()
-        self.captured_files = None
-
-    def _prepare_context(self, tool_parameters):  # noqa: ANN001
-        return types.SimpleNamespace(
-            dataset_base_url="https://example.test/v1/datasets/dataset-1",
-            headers={"Authorization": "Bearer secret", "Content-Type": "application/json"},
-            dataset_id="dataset-1",
-            api_origin="https://example.test",
-        )
+        UploadTool.__init__(self)
+        MetadataAwareMixin.__init__(self)
 
     def _determine_operation(self, *args, **kwargs):  # noqa: ANN002, ANN003
         return "create", "https://example.test/v1/datasets/dataset-1/document/create-by-file", None
 
     def _request(self, method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
-        self.captured_files = kwargs.get("files")
-        return DummyResponse({"document": {"id": "doc-2"}})
+        if url.endswith("/document/create-by-file"):
+            self.captured_files = kwargs.get("files")
+            return DummyResponse({"document": {"id": "doc-2"}})
+        return MetadataAwareMixin._request(self, method, url, retry_on_status=retry_on_status, **kwargs)
 
 
-class OptionalJsonParameterTests(unittest.TestCase):
+class DocMetadataParsingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tool = BaseToolHarness()
 
-    def test_accepts_json_string(self) -> None:
-        parsed = self.tool._parse_optional_json_parameter(
-            '[{"name":"source","value":"portal"}]',
-            parameter_name="doc_metadata",
+    def test_accepts_json_string_array(self) -> None:
+        entries = self.tool._parse_doc_metadata_entries(
+            {"doc_metadata": '[{"name":"source","type":"string","value":"portal"}]'}
         )
 
-        self.assertEqual(parsed, [{"name": "source", "value": "portal"}])
+        self.assertEqual(entries, [{"id": None, "name": "source", "type": "string", "value": "portal"}])
 
-    def test_accepts_runtime_object(self) -> None:
-        parsed = self.tool._parse_optional_json_parameter(
-            {"type": "link", "url": "https://example.test/file"},
-            parameter_name="attachment",
+    def test_accepts_object_map(self) -> None:
+        entries = self.tool._parse_doc_metadata_entries({"doc_metadata": {"author": "Ada", "score": 3}})
+
+        self.assertEqual(
+            entries,
+            [
+                {"id": None, "name": "author", "type": None, "value": "Ada"},
+                {"id": None, "name": "score", "type": None, "value": 3},
+            ],
         )
-
-        self.assertEqual(parsed, {"type": "link", "url": "https://example.test/file"})
 
     def test_rejects_invalid_json(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Invalid JSON format for attachment"):
-            self.tool._parse_optional_json_parameter('{"broken"', parameter_name="attachment")
+        with self.assertRaisesRegex(ValueError, "Invalid JSON format for doc_metadata"):
+            self.tool._parse_doc_metadata_entries({"doc_metadata": '{"broken"'})
 
-    def test_omits_empty_optional_fields(self) -> None:
-        fields = self.tool._build_optional_document_fields({"doc_metadata": "", "attachment": None})
+    def test_rejects_boolean_value(self) -> None:
+        with self.assertRaisesRegex(ValueError, "cannot be a boolean"):
+            self.tool._parse_doc_metadata_entries({"doc_metadata": '[{"name":"flag","value":true}]'})
 
-        self.assertEqual(fields, {})
 
-
-class UpdateToolPayloadTests(unittest.TestCase):
-    def test_includes_optional_fields_in_json_payload(self) -> None:
+class UpdateToolMetadataFlowTests(unittest.TestCase):
+    def test_updates_document_metadata_after_text_upload(self) -> None:
         tool = UpdateToolHarness()
 
         list(
@@ -145,40 +163,51 @@ class UpdateToolPayloadTests(unittest.TestCase):
                     "text": "hello",
                     "indexing_technique": "high_quality",
                     "process_rule": '{"mode":"automatic"}',
-                    "doc_metadata": '[{"name":"category","value":"report"}]',
-                    "attachment": '{"type":"link","url":"https://example.test/report"}',
-                }
-            )
-        )
-
-        self.assertIsNotNone(tool.captured_json)
-        self.assertEqual(tool.captured_json["doc_metadata"], [{"name": "category", "value": "report"}])
-        self.assertEqual(
-            tool.captured_json["attachment"],
-            {"type": "link", "url": "https://example.test/report"},
-        )
-
-    def test_leaves_optional_fields_out_when_absent(self) -> None:
-        tool = UpdateToolHarness()
-
-        list(
-            tool._invoke(
-                {
-                    "dataset_id": "dataset-1",
-                    "name": "Weekly Report",
-                    "text": "hello",
-                    "indexing_technique": "high_quality",
-                    "process_rule": '{"mode":"automatic"}',
+                    "doc_metadata": '[{"name":"category","value":"report"},{"name":"priority","type":"number","value":2}]',
                 }
             )
         )
 
         self.assertNotIn("doc_metadata", tool.captured_json)
-        self.assertNotIn("attachment", tool.captured_json)
+        self.assertEqual(tool.metadata_create_payloads, [{"name": "priority", "type": "number"}])
+        self.assertEqual(
+            tool.metadata_update_payloads,
+            [
+                {
+                    "operation_data": [
+                        {
+                            "document_id": "doc-1",
+                            "metadata_list": [
+                                {"id": "meta-existing", "name": "category", "value": "report"},
+                                {"id": "meta-created", "name": "priority", "value": 2},
+                            ],
+                            "partial_update": True,
+                        }
+                    ]
+                }
+            ],
+        )
+
+    def test_requires_type_for_new_null_field(self) -> None:
+        tool = UpdateToolHarness()
+
+        with self.assertRaisesRegex(ValueError, "requires a type"):
+            list(
+                tool._invoke(
+                    {
+                        "dataset_id": "dataset-1",
+                        "name": "Weekly Report",
+                        "text": "hello",
+                        "indexing_technique": "high_quality",
+                        "process_rule": '{"mode":"automatic"}',
+                        "doc_metadata": '[{"name":"owner","value":null}]',
+                    }
+                )
+            )
 
 
-class UploadToolPayloadTests(unittest.TestCase):
-    def test_includes_optional_fields_in_multipart_payload(self) -> None:
+class UploadToolMetadataFlowTests(unittest.TestCase):
+    def test_updates_document_metadata_after_file_upload(self) -> None:
         tool = UploadToolHarness()
 
         list(
@@ -189,16 +218,21 @@ class UploadToolPayloadTests(unittest.TestCase):
                     "file": {"filename": "policy.pdf", "content": "hello"},
                     "indexing_technique": "high_quality",
                     "process_rule": '{"mode":"automatic"}',
-                    "doc_metadata": '[{"name":"source","value":"portal"}]',
-                    "attachment": '{"type":"file","id":"att-1"}',
+                    "doc_metadata": '{"source":"portal","priority":2}',
                 }
             )
         )
 
-        self.assertIsNotNone(tool.captured_files)
         multipart_data = tool.captured_files["data"][1]
-        self.assertIn('"doc_metadata": [{"name": "source", "value": "portal"}]', multipart_data)
-        self.assertIn('"attachment": {"type": "file", "id": "att-1"}', multipart_data)
+        self.assertNotIn("doc_metadata", multipart_data)
+        self.assertEqual(
+            tool.metadata_create_payloads,
+            [
+                {"name": "source", "type": "string"},
+                {"name": "priority", "type": "number"},
+            ],
+        )
+        self.assertEqual(tool.metadata_update_payloads[0]["operation_data"][0]["document_id"], "doc-2")
 
     def test_preserves_filename_fallback_when_name_missing(self) -> None:
         tool = UploadToolHarness()
@@ -215,6 +249,7 @@ class UploadToolPayloadTests(unittest.TestCase):
         )
 
         self.assertEqual(tool.captured_files["file"][0], "policy.pdf")
+        self.assertEqual(tool.metadata_update_payloads, [])
 
 
 if __name__ == "__main__":
