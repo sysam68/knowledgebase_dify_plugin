@@ -19,6 +19,7 @@ class UploadTool(_base.BaseKnowledgebaseTool):
         context = self._prepare_context(tool_parameters)
         document_id = self._normalize_optional_string(tool_parameters.get("document_id"))
         metadata = self._build_metadata(tool_parameters, require_name=False)
+        metadata.update(self._build_optional_document_fields(tool_parameters))
         provided_name = self._normalize_optional_string(tool_parameters.get("name"))
         if provided_name:
             metadata["name"] = provided_name

@@ -17,6 +17,7 @@ class UpdateTool(_base.BaseKnowledgebaseTool):
         context = self._prepare_context(tool_parameters)
         document_id = self._normalize_optional_string(tool_parameters.get("document_id"))
         metadata = self._build_metadata(tool_parameters, require_name=document_id is None)
+        metadata.update(self._build_optional_document_fields(tool_parameters))
 
         text_content = tool_parameters.get("text")
         if not isinstance(text_content, str) or not text_content.strip():

@@ -6,7 +6,7 @@ identity:
   name: update
   author: r3-yamauchi
   label:
-    en_US: Update Document
+    en_US: Upload Text as KB Document
     ja_JP: ドキュメントを更新
     zh_Hans: 更新文档
 description:
@@ -164,6 +164,32 @@ parameters:
       zh_Hans: |
         必须是一个有效的 JSON 字符串，请参考插件详情页获取更多信息
     form: form
+  - name: doc_metadata
+    type: string
+    required: false
+    label:
+      en_US: Document Metadata
+      ja_JP: ドキュメントメタデータ
+      zh_Hans: 文档元数据
+    human_description:
+      en_US: Optional JSON string forwarded to Dify as doc_metadata
+      ja_JP: Dify の doc_metadata として転送する任意の JSON 文字列
+      zh_Hans: 作为 doc_metadata 透传给 Dify 的可选 JSON 字符串
+    llm_description: optional JSON string forwarded to Dify as doc_metadata
+    form: llm
+  - name: attachment
+    type: string
+    required: false
+    label:
+      en_US: Attachment
+      ja_JP: 添付情報
+      zh_Hans: 附件
+    human_description:
+      en_US: Optional JSON string forwarded to Dify as attachment
+      ja_JP: Dify の attachment として転送する任意の JSON 文字列
+      zh_Hans: 作为 attachment 透传给 Dify 的可选 JSON 字符串
+    llm_description: optional JSON string forwarded to Dify as attachment
+    form: llm
   - name: timeout_seconds
     type: number
     required: false

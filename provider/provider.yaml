@@ -10,7 +10,7 @@ identity:
     ja_JP: knowledgebase_update
     zh_Hans: knowledgebase_update
   description:
-    en_US: Add the content produced by dify's workflow to its knowledge base
+    en_US: Upload text or files to Dify knowledge bases with UPSERT by name, optional metadata, and optional attachment passthrough
     ja_JP: Difyのワークフローで生成されたコンテンツをナレッジベースへ追加します
     zh_Hans: 将dify的工作流生成的内容直接添加至其知识库
   icon: icon.svg

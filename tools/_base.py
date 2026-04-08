@@ -60,6 +60,10 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_RETRY_ATTEMPTS = 0
 
 
+def _is_json_passthrough_value(value: Any) -> bool:
+    return isinstance(value, (dict, list))
+
+
 class BaseKnowledgebaseTool(Tool):
     _HTTP_TIMEOUT = httpx.Timeout(DEFAULT_TIMEOUT_SECONDS)
 
@@ -161,6 +165,25 @@ class BaseKnowledgebaseTool(Tool):
                 return stripped
         return None
 
+    @staticmethod
+    def _parse_optional_json_parameter(value: Any, *, parameter_name: str) -> Any:
+        if value in (None, ""):
+            return None
+
+        if _is_json_passthrough_value(value):
+            return value
+
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            try:
+                return json.loads(stripped)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"Invalid JSON format for {parameter_name}: {error.msg}") from error
+
+        raise ValueError(f"{parameter_name} must be a JSON string, object, or array")
+
     def _build_metadata(
         self,
         tool_parameters: Mapping[str, Any],
@@ -206,6 +229,25 @@ class BaseKnowledgebaseTool(Tool):
             raise ValueError(f"Invalid process_rule: {error}") from error
 
         return metadata
+
+    def _build_optional_document_fields(self, tool_parameters: Mapping[str, Any]) -> dict[str, Any]:
+        document_fields: dict[str, Any] = {}
+
+        doc_metadata = self._parse_optional_json_parameter(
+            tool_parameters.get("doc_metadata"),
+            parameter_name="doc_metadata",
+        )
+        if doc_metadata is not None:
+            document_fields["doc_metadata"] = doc_metadata
+
+        attachment = self._parse_optional_json_parameter(
+            tool_parameters.get("attachment"),
+            parameter_name="attachment",
+        )
+        if attachment is not None:
+            document_fields["attachment"] = attachment
+
+        return document_fields
 
     def _determine_operation(
         self,
