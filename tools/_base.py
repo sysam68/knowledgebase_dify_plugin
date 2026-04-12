@@ -9,7 +9,6 @@ import base64
 import binascii
 import json
 import logging
-import time
 from typing import Any, Mapping
 from urllib.parse import urljoin
 
@@ -28,8 +27,6 @@ DOC_LANGUAGE_OPTIONS = {"English", "Japanese", "Chinese"}
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_RETRY_ATTEMPTS = 0
-DEFAULT_DOCUMENT_AVAILABILITY_TIMEOUT_SECONDS = 60.0
-DOCUMENT_AVAILABILITY_POLL_INTERVAL_SECONDS = 1.0
 
 
 def _coerce_optional_float(value: Any) -> float | None:
@@ -408,12 +405,6 @@ class BaseKnowledgebaseTool(Tool):
             return
         if not document_id:
             raise RuntimeError("Document metadata cannot be applied because the document_id could not be resolved")
-
-        self._wait_for_document_available(
-            dataset_base_url=dataset_base_url,
-            headers=headers,
-            document_id=document_id,
-        )
         metadata_list: list[dict[str, Any]] = []
 
         for entry in metadata_entries:
@@ -450,76 +441,6 @@ class BaseKnowledgebaseTool(Tool):
             retry_on_status=True,
         )
         self._raise_for_status(response, "Failed to update document metadata")
-
-    def _wait_for_document_available(
-        self,
-        *,
-        dataset_base_url: str,
-        headers: dict[str, str],
-        document_id: str,
-    ) -> None:
-        deadline = time.monotonic() + max(
-            getattr(self, "_http_timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
-            DEFAULT_DOCUMENT_AVAILABILITY_TIMEOUT_SECONDS,
-        )
-        last_status = "unknown"
-        last_error: str | None = None
-
-        while True:
-            response = self._request(
-                "get",
-                f"{dataset_base_url}/documents/{document_id}",
-                headers=headers,
-                params={"metadata": "without"},
-                retry_on_status=True,
-            )
-            self._raise_for_status(response, "Failed to fetch document status")
-
-            payload = response.json()
-            if not isinstance(payload, dict):
-                raise RuntimeError("Unexpected document status response format")
-
-            display_status = payload.get("display_status")
-            enabled = payload.get("enabled")
-            archived = payload.get("archived")
-            error = payload.get("error")
-
-            if isinstance(display_status, str) and display_status.strip():
-                last_status = display_status.strip()
-            else:
-                last_status = "unknown"
-
-            if isinstance(error, str) and error.strip():
-                last_error = error.strip()
-
-            if last_status == "available" and enabled is not False and archived is not True:
-                return
-
-            if last_status == "error":
-                details = f"last_status={last_status}"
-                if last_error:
-                    details = f"{details}, error={last_error}"
-                raise RuntimeError(
-                    "Document metadata cannot be applied because document processing failed "
-                    f"({details})"
-                )
-
-            if last_error:
-                raise RuntimeError(
-                    "Document metadata cannot be applied because document processing failed "
-                    f"(last_status={last_status}, error={last_error})"
-                )
-
-            if time.monotonic() >= deadline:
-                details = f"last_status={last_status}"
-                if last_error:
-                    details = f"{details}, error={last_error}"
-                raise RuntimeError(
-                    "Document metadata cannot be applied because the document did not become available in time "
-                    f"({details})"
-                )
-
-            time.sleep(DOCUMENT_AVAILABILITY_POLL_INTERVAL_SECONDS)
 
     def _determine_operation(
         self,

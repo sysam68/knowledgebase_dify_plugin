@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sys
-import time
 import types
 import unittest
 from pathlib import Path
@@ -68,7 +67,6 @@ class MetadataAwareMixin:
         self.captured_files = None
         self.metadata_create_payloads: list[dict] = []
         self.metadata_update_payloads: list[dict] = []
-        self.document_status_payloads: list[dict] = []
 
     def _prepare_context(self, tool_parameters):  # noqa: ANN001
         return types.SimpleNamespace(
@@ -79,19 +77,6 @@ class MetadataAwareMixin:
         )
 
     def _request(self, method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
-        if "/documents/" in url and method == "get":
-            if self.document_status_payloads:
-                return DummyResponse(self.document_status_payloads.pop(0))
-            return DummyResponse(
-                {
-                    "id": "doc-default",
-                    "display_status": "available",
-                    "enabled": True,
-                    "archived": False,
-                    "error": None,
-                }
-            )
-
         if url.endswith("/metadata") and method == "get":
             return DummyResponse({"doc_metadata": [{"id": "meta-existing", "name": "category", "type": "string"}]})
 
@@ -199,13 +184,6 @@ class DocMetadataParsingTests(unittest.TestCase):
 
 
 class UpdateToolMetadataFlowTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.original_sleep = time.sleep
-        time.sleep = lambda _seconds: None
-
-    def tearDown(self) -> None:
-        time.sleep = self.original_sleep
-
     def test_updates_document_metadata_after_text_upload(self) -> None:
         tool = UpdateToolHarness()
 
@@ -242,67 +220,6 @@ class UpdateToolMetadataFlowTests(unittest.TestCase):
             ],
         )
 
-    def test_waits_for_document_availability_before_updating_metadata(self) -> None:
-        tool = UpdateToolHarness()
-        tool.document_status_payloads = [
-            {
-                "id": "doc-1",
-                "display_status": "indexing",
-                "enabled": True,
-                "archived": False,
-                "error": None,
-            },
-            {
-                "id": "doc-1",
-                "display_status": "available",
-                "enabled": True,
-                "archived": False,
-                "error": None,
-            },
-        ]
-
-        list(
-            tool._invoke(
-                {
-                    "dataset_id": "dataset-1",
-                    "name": "Weekly Report",
-                    "text": "hello",
-                    "indexing_technique": "high_quality",
-                    "process_rule": '{"mode":"automatic"}',
-                    "doc_metadata": '[{"name":"category","value":"report"}]',
-                }
-            )
-        )
-
-        self.assertEqual(tool.metadata_update_payloads[0]["operation_data"][0]["document_id"], "doc-1")
-        self.assertEqual(tool.document_status_payloads, [])
-
-    def test_fails_fast_when_document_reports_error(self) -> None:
-        tool = UpdateToolHarness()
-        tool.document_status_payloads = [
-            {
-                "id": "doc-1",
-                "display_status": "queuing",
-                "enabled": True,
-                "archived": False,
-                "error": "Server Unavailable Error",
-            }
-        ]
-
-        with self.assertRaisesRegex(RuntimeError, "Server Unavailable Error"):
-            list(
-                tool._invoke(
-                    {
-                        "dataset_id": "dataset-1",
-                        "name": "Weekly Report",
-                        "text": "hello",
-                        "indexing_technique": "high_quality",
-                        "process_rule": '{"mode":"automatic"}',
-                        "doc_metadata": '[{"name":"category","value":"report"}]',
-                    }
-                )
-            )
-
     def test_requires_type_for_new_null_field(self) -> None:
         tool = UpdateToolHarness()
 
@@ -322,13 +239,6 @@ class UpdateToolMetadataFlowTests(unittest.TestCase):
 
 
 class UploadToolMetadataFlowTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.original_sleep = time.sleep
-        time.sleep = lambda _seconds: None
-
-    def tearDown(self) -> None:
-        time.sleep = self.original_sleep
-
     def test_updates_document_metadata_after_file_upload(self) -> None:
         tool = UploadToolHarness()
 
