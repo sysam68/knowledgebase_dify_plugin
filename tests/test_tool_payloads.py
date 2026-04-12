@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -67,6 +68,7 @@ class MetadataAwareMixin:
         self.captured_files = None
         self.metadata_create_payloads: list[dict] = []
         self.metadata_update_payloads: list[dict] = []
+        self.document_status_payloads: list[dict] = []
 
     def _prepare_context(self, tool_parameters):  # noqa: ANN001
         return types.SimpleNamespace(
@@ -77,6 +79,19 @@ class MetadataAwareMixin:
         )
 
     def _request(self, method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
+        if "/documents/" in url and method == "get":
+            if self.document_status_payloads:
+                return DummyResponse(self.document_status_payloads.pop(0))
+            return DummyResponse(
+                {
+                    "id": "doc-default",
+                    "display_status": "available",
+                    "enabled": True,
+                    "archived": False,
+                    "error": None,
+                }
+            )
+
         if url.endswith("/metadata") and method == "get":
             return DummyResponse({"doc_metadata": [{"id": "meta-existing", "name": "category", "type": "string"}]})
 
@@ -152,6 +167,13 @@ class DocMetadataParsingTests(unittest.TestCase):
 
 
 class UpdateToolMetadataFlowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.original_sleep = time.sleep
+        time.sleep = lambda _seconds: None
+
+    def tearDown(self) -> None:
+        time.sleep = self.original_sleep
+
     def test_updates_document_metadata_after_text_upload(self) -> None:
         tool = UpdateToolHarness()
 
@@ -188,6 +210,41 @@ class UpdateToolMetadataFlowTests(unittest.TestCase):
             ],
         )
 
+    def test_waits_for_document_availability_before_updating_metadata(self) -> None:
+        tool = UpdateToolHarness()
+        tool.document_status_payloads = [
+            {
+                "id": "doc-1",
+                "display_status": "indexing",
+                "enabled": True,
+                "archived": False,
+                "error": None,
+            },
+            {
+                "id": "doc-1",
+                "display_status": "available",
+                "enabled": True,
+                "archived": False,
+                "error": None,
+            },
+        ]
+
+        list(
+            tool._invoke(
+                {
+                    "dataset_id": "dataset-1",
+                    "name": "Weekly Report",
+                    "text": "hello",
+                    "indexing_technique": "high_quality",
+                    "process_rule": '{"mode":"automatic"}',
+                    "doc_metadata": '[{"name":"category","value":"report"}]',
+                }
+            )
+        )
+
+        self.assertEqual(tool.metadata_update_payloads[0]["operation_data"][0]["document_id"], "doc-1")
+        self.assertEqual(tool.document_status_payloads, [])
+
     def test_requires_type_for_new_null_field(self) -> None:
         tool = UpdateToolHarness()
 
@@ -207,6 +264,13 @@ class UpdateToolMetadataFlowTests(unittest.TestCase):
 
 
 class UploadToolMetadataFlowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.original_sleep = time.sleep
+        time.sleep = lambda _seconds: None
+
+    def tearDown(self) -> None:
+        time.sleep = self.original_sleep
+
     def test_updates_document_metadata_after_file_upload(self) -> None:
         tool = UploadToolHarness()
 
@@ -250,6 +314,49 @@ class UploadToolMetadataFlowTests(unittest.TestCase):
 
         self.assertEqual(tool.captured_files["file"][0], "policy.pdf")
         self.assertEqual(tool.metadata_update_payloads, [])
+
+
+class DocumentSelectionTests(unittest.TestCase):
+    def test_ignores_unavailable_document_when_matching_by_name(self) -> None:
+        tool = BaseToolHarness()
+        responses = [
+            DummyResponse(
+                {
+                    "data": [
+                        {
+                            "id": "doc-processing",
+                            "name": "Customer Policy",
+                            "display_status": "indexing",
+                            "enabled": True,
+                            "archived": False,
+                        },
+                        {
+                            "id": "doc-available",
+                            "name": "Customer Policy",
+                            "display_status": "available",
+                            "enabled": True,
+                            "archived": False,
+                        },
+                    ]
+                }
+            )
+        ]
+
+        def fake_request(method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
+            self.assertEqual(method, "get")
+            self.assertTrue(url.endswith("/documents"))
+            self.assertEqual(kwargs["params"]["keyword"], "Customer Policy")
+            return responses.pop(0)
+
+        tool._request = fake_request  # type: ignore[method-assign]
+
+        document_id = tool._find_document_id_by_name(
+            "https://example.test/v1/datasets/dataset-1",
+            {"Authorization": "Bearer secret"},
+            "Customer Policy",
+        )
+
+        self.assertEqual(document_id, "doc-available")
 
 
 if __name__ == "__main__":
