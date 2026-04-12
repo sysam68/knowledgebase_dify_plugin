@@ -347,6 +347,55 @@ class BaseKnowledgebaseTool(Tool):
             raise RuntimeError("Unexpected metadata field creation response format")
         return payload
 
+    def _ensure_dataset_metadata_fields(
+        self,
+        *,
+        dataset_base_url: str,
+        headers: dict[str, str],
+        metadata_entries: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if not metadata_entries:
+            return []
+
+        metadata_by_name = self._list_metadata_fields(dataset_base_url, headers)
+        resolved_entries: list[dict[str, Any]] = []
+
+        for entry in metadata_entries:
+            field_id = entry["id"]
+            field_name = entry["name"]
+
+            if not field_id:
+                existing_field = metadata_by_name.get(field_name)
+                if existing_field:
+                    field_id = existing_field["id"]
+                else:
+                    field_type = entry["type"] or self._infer_metadata_type(entry["value"])
+                    if not field_type:
+                        raise ValueError(
+                            f"doc_metadata entry '{field_name}' requires a type when the metadata field does not already exist"
+                        )
+                    created_field = self._create_metadata_field(
+                        dataset_base_url,
+                        headers,
+                        name=field_name,
+                        field_type=field_type,
+                    )
+                    field_id = created_field.get("id")
+                    if not isinstance(field_id, str) or not field_id.strip():
+                        raise RuntimeError(f"Metadata field '{field_name}' was created without a valid id")
+                    metadata_by_name[field_name] = created_field
+
+            resolved_entries.append(
+                {
+                    "id": field_id,
+                    "name": field_name,
+                    "type": entry["type"],
+                    "value": entry["value"],
+                }
+            )
+
+        return resolved_entries
+
     def _apply_document_metadata(
         self,
         *,
@@ -365,8 +414,6 @@ class BaseKnowledgebaseTool(Tool):
             headers=headers,
             document_id=document_id,
         )
-
-        metadata_by_name = self._list_metadata_fields(dataset_base_url, headers)
         metadata_list: list[dict[str, Any]] = []
 
         for entry in metadata_entries:
@@ -374,26 +421,10 @@ class BaseKnowledgebaseTool(Tool):
             field_name = entry["name"]
             field_value = entry["value"]
 
-            if not field_id:
-                existing_field = metadata_by_name.get(field_name)
-                if existing_field:
-                    field_id = existing_field["id"]
-                else:
-                    field_type = entry["type"] or self._infer_metadata_type(field_value)
-                    if not field_type:
-                        raise ValueError(
-                            f"doc_metadata entry '{field_name}' requires a type when the metadata field does not already exist"
-                        )
-                    created_field = self._create_metadata_field(
-                        dataset_base_url,
-                        headers,
-                        name=field_name,
-                        field_type=field_type,
-                    )
-                    field_id = created_field.get("id")
-                    if not isinstance(field_id, str) or not field_id.strip():
-                        raise RuntimeError(f"Metadata field '{field_name}' was created without a valid id")
-                    metadata_by_name[field_name] = created_field
+            if not isinstance(field_id, str) or not field_id.strip():
+                raise RuntimeError(
+                    f"Document metadata cannot be applied because the metadata field '{field_name}' is unresolved"
+                )
 
             metadata_list.append(
                 {
@@ -463,6 +494,21 @@ class BaseKnowledgebaseTool(Tool):
 
             if last_status == "available" and enabled is not False and archived is not True:
                 return
+
+            if last_status == "error":
+                details = f"last_status={last_status}"
+                if last_error:
+                    details = f"{details}, error={last_error}"
+                raise RuntimeError(
+                    "Document metadata cannot be applied because document processing failed "
+                    f"({details})"
+                )
+
+            if last_error:
+                raise RuntimeError(
+                    "Document metadata cannot be applied because document processing failed "
+                    f"(last_status={last_status}, error={last_error})"
+                )
 
             if time.monotonic() >= deadline:
                 details = f"last_status={last_status}"

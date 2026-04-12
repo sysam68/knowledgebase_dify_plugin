@@ -19,7 +19,11 @@ class UploadTool(_base.BaseKnowledgebaseTool):
         context = self._prepare_context(tool_parameters)
         document_id = self._normalize_optional_string(tool_parameters.get("document_id"))
         metadata = self._build_metadata(tool_parameters, require_name=False)
-        doc_metadata_entries = self._parse_doc_metadata_entries(tool_parameters)
+        doc_metadata_entries = self._ensure_dataset_metadata_fields(
+            dataset_base_url=context.dataset_base_url,
+            headers=context.headers,
+            metadata_entries=self._parse_doc_metadata_entries(tool_parameters),
+        )
         provided_name = self._normalize_optional_string(tool_parameters.get("name"))
         if provided_name:
             metadata["name"] = provided_name

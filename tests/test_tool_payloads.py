@@ -165,6 +165,38 @@ class DocMetadataParsingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be a boolean"):
             self.tool._parse_doc_metadata_entries({"doc_metadata": '[{"name":"flag","value":true}]'})
 
+    def test_ensures_dataset_metadata_fields_before_document_binding(self) -> None:
+        tool = BaseToolHarness()
+        created_payloads = []
+
+        def fake_request(method, url, *, retry_on_status, **kwargs):  # noqa: ANN001
+            if method == "get" and url.endswith("/metadata"):
+                return DummyResponse({"doc_metadata": [{"id": "meta-existing", "name": "category", "type": "string"}]})
+            if method == "post" and url.endswith("/metadata"):
+                created_payloads.append(kwargs["json"])
+                return DummyResponse({"id": "meta-created", "name": kwargs["json"]["name"], "type": kwargs["json"]["type"]})
+            raise AssertionError(f"Unexpected request: {method} {url}")
+
+        tool._request = fake_request  # type: ignore[method-assign]
+
+        resolved = tool._ensure_dataset_metadata_fields(
+            dataset_base_url="https://example.test/v1/datasets/dataset-1",
+            headers={"Authorization": "Bearer secret"},
+            metadata_entries=[
+                {"id": None, "name": "category", "type": None, "value": "report"},
+                {"id": None, "name": "priority", "type": "number", "value": 2},
+            ],
+        )
+
+        self.assertEqual(created_payloads, [{"name": "priority", "type": "number"}])
+        self.assertEqual(
+            resolved,
+            [
+                {"id": "meta-existing", "name": "category", "type": None, "value": "report"},
+                {"id": "meta-created", "name": "priority", "type": "number", "value": 2},
+            ],
+        )
+
 
 class UpdateToolMetadataFlowTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -244,6 +276,32 @@ class UpdateToolMetadataFlowTests(unittest.TestCase):
 
         self.assertEqual(tool.metadata_update_payloads[0]["operation_data"][0]["document_id"], "doc-1")
         self.assertEqual(tool.document_status_payloads, [])
+
+    def test_fails_fast_when_document_reports_error(self) -> None:
+        tool = UpdateToolHarness()
+        tool.document_status_payloads = [
+            {
+                "id": "doc-1",
+                "display_status": "queuing",
+                "enabled": True,
+                "archived": False,
+                "error": "Server Unavailable Error",
+            }
+        ]
+
+        with self.assertRaisesRegex(RuntimeError, "Server Unavailable Error"):
+            list(
+                tool._invoke(
+                    {
+                        "dataset_id": "dataset-1",
+                        "name": "Weekly Report",
+                        "text": "hello",
+                        "indexing_technique": "high_quality",
+                        "process_rule": '{"mode":"automatic"}',
+                        "doc_metadata": '[{"name":"category","value":"report"}]',
+                    }
+                )
+            )
 
     def test_requires_type_for_new_null_field(self) -> None:
         tool = UpdateToolHarness()

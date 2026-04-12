@@ -17,7 +17,11 @@ class UpdateTool(_base.BaseKnowledgebaseTool):
         context = self._prepare_context(tool_parameters)
         document_id = self._normalize_optional_string(tool_parameters.get("document_id"))
         metadata = self._build_metadata(tool_parameters, require_name=document_id is None)
-        doc_metadata_entries = self._parse_doc_metadata_entries(tool_parameters)
+        doc_metadata_entries = self._ensure_dataset_metadata_fields(
+            dataset_base_url=context.dataset_base_url,
+            headers=context.headers,
+            metadata_entries=self._parse_doc_metadata_entries(tool_parameters),
+        )
 
         text_content = tool_parameters.get("text")
         if not isinstance(text_content, str) or not text_content.strip():
