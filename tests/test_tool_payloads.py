@@ -42,6 +42,7 @@ if "dify_plugin" not in sys.modules:
 
 
 from tools._base import BaseKnowledgebaseTool
+from tools._process_rules import load_process_rule
 from tools.update_tool import UpdateTool
 from tools.upload_tool import UploadTool
 
@@ -181,6 +182,82 @@ class DocMetadataParsingTests(unittest.TestCase):
                 {"id": "meta-created", "name": "priority", "type": "number", "value": 2},
             ],
         )
+
+
+class ProcessRuleValidationTests(unittest.TestCase):
+    def test_accepts_complete_hierarchical_process_rule(self) -> None:
+        process_rule = load_process_rule(
+            """
+            {
+              "mode": "hierarchical",
+              "rules": {
+                "pre_processing_rules": [
+                  {"id": "remove_extra_spaces", "enabled": true},
+                  {"id": "remove_urls_emails", "enabled": false}
+                ],
+                "segmentation": {
+                  "separator": "\\n\\n",
+                  "max_tokens": 1024,
+                  "chunk_overlap": 0
+                },
+                "parent_mode": "paragraph",
+                "subchunk_segmentation": {
+                  "separator": "\\n",
+                  "max_tokens": 256,
+                  "chunk_overlap": 0
+                }
+              }
+            }
+            """
+        )
+
+        self.assertEqual(process_rule["mode"], "hierarchical")
+        self.assertEqual(process_rule["rules"]["parent_mode"], "paragraph")
+        self.assertEqual(process_rule["rules"]["subchunk_segmentation"]["max_tokens"], 256)
+
+    def test_rejects_hierarchical_process_rule_without_subchunk_segmentation(self) -> None:
+        with self.assertRaisesRegex(ValueError, "subchunk_segmentation is required"):
+            load_process_rule(
+                """
+                {
+                  "mode": "hierarchical",
+                  "rules": {
+                    "pre_processing_rules": [
+                      {"id": "remove_extra_spaces", "enabled": true}
+                    ],
+                    "segmentation": {
+                      "separator": "\\n\\n",
+                      "max_tokens": 1024
+                    },
+                    "parent_mode": "paragraph"
+                  }
+                }
+                """
+            )
+
+    def test_rejects_hierarchical_process_rule_with_invalid_parent_mode(self) -> None:
+        with self.assertRaisesRegex(ValueError, "parent_mode must be one of"):
+            load_process_rule(
+                """
+                {
+                  "mode": "hierarchical",
+                  "rules": {
+                    "pre_processing_rules": [
+                      {"id": "remove_extra_spaces", "enabled": true}
+                    ],
+                    "segmentation": {
+                      "separator": "\\n\\n",
+                      "max_tokens": 1024
+                    },
+                    "parent_mode": "full_doc",
+                    "subchunk_segmentation": {
+                      "separator": "\\n",
+                      "max_tokens": 256
+                    }
+                  }
+                }
+                """
+            )
 
 
 class UpdateToolMetadataFlowTests(unittest.TestCase):

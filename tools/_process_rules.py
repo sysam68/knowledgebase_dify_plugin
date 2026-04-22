@@ -56,6 +56,8 @@ def _validate_process_rule_structure(process_rule: dict[str, Any]):
 
         _validate_pre_processing_rules(rules.get("pre_processing_rules"))
         _validate_segmentation_rules(rules.get("segmentation"), mode, rules.get("parent_mode"))
+        if mode == "hierarchical":
+            _validate_hierarchical_rules(rules)
 
 
 def _validate_pre_processing_rules(pre_processing_rules: list | None):
@@ -68,19 +70,38 @@ def _validate_pre_processing_rules(pre_processing_rules: list | None):
             raise ValueError("Process rule pre_processing_rules enabled is invalid, must be a boolean")
 
 
-def _validate_segmentation_rules(segmentation: dict | None, mode: str, parent_mode: str | None):
+def _validate_segmentation_rules(
+    segmentation: dict | None,
+    mode: str,
+    parent_mode: str | None,
+    *,
+    label: str = "segmentation",
+):
     if segmentation is None:
-        raise ValueError("Process rule segmentation is required")
+        raise ValueError(f"Process rule {label} is required")
 
     separator = segmentation.get("separator")
     if separator is None:
-        raise ValueError("Process rule segmentation separator is required")
+        raise ValueError(f"Process rule {label} separator is required")
     if not isinstance(separator, str):
-        raise ValueError("Process rule segmentation separator is invalid, must be a string")
+        raise ValueError(f"Process rule {label} separator is invalid, must be a string")
 
     if not (mode == "hierarchical" and parent_mode == "full-doc"):
         max_tokens = segmentation.get("max_tokens")
         if max_tokens is None:
-            raise ValueError("Process rule segmentation max_tokens is required")
+            raise ValueError(f"Process rule {label} max_tokens is required")
         if not isinstance(max_tokens, int):
-            raise ValueError("Process rule segmentation max_tokens is invalid, must be an integer")
+            raise ValueError(f"Process rule {label} max_tokens is invalid, must be an integer")
+
+
+def _validate_hierarchical_rules(rules: dict[str, Any]):
+    parent_mode = rules.get("parent_mode")
+    if parent_mode not in ["full-doc", "paragraph"]:
+        raise ValueError("Process rule parent_mode must be one of ['full-doc', 'paragraph']")
+
+    _validate_segmentation_rules(
+        rules.get("subchunk_segmentation"),
+        "custom",
+        None,
+        label="subchunk_segmentation",
+    )

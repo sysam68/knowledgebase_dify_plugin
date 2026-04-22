@@ -1,7 +1,7 @@
 # knowledgebase_update
 
 **Author:** r3-yamauchi  
-**Version:** 0.0.6  
+**Version:** 0.0.7  
 **Type:** tool
 
 English | [Japanese](https://github.com/r3-yamauchi/dify-knowledgebase-update-plugin/blob/main/readme/README_ja_JP.md)
@@ -62,7 +62,7 @@ The plugin ships two tools that share the same validation and UPSERT logic:
 | `indexing_technique` | ✅ | `high_quality` | Indexing quality mode (`high_quality` or `economy`). |
 | `doc_form` | ❌ | – | Chunking strategy (`text_model`, `hierarchical_model`, or `qa_model`). |
 | `doc_language` | ❌ | – | Document language hint. Required when `doc_form` is `qa_model`; otherwise must be omitted. |
-| `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. |
+| `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. In `hierarchical` mode, include `rules.parent_mode` and `rules.subchunk_segmentation`. |
 | `doc_metadata` | ❌ | – | Optional JSON string describing metadata entries. The plugin ensures fields exist via Dify's metadata API, then assigns values to the created/updated document. |
 | `timeout_seconds` | ❌ | – | Per-tool timeout in seconds; falls back to the provider value when omitted. |
 | `retry_attempts` | ❌ | – | Per-tool retry count for network errors and 5xx responses; defaults to the provider setting. |
@@ -80,7 +80,7 @@ If `name` is omitted for the file tool and no filename can be derived from the f
 | `indexing_technique` | ✅ | `high_quality` | Indexing quality mode (`high_quality` or `economy`). |
 | `doc_form` | ❌ | – | Chunking strategy (`text_model`, `hierarchical_model`, or `qa_model`). |
 | `doc_language` | ❌ | – | Document language hint. Required when `doc_form` is `qa_model`; otherwise must be omitted. |
-| `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. |
+| `process_rule` | ✅ | `{"mode": "automatic"}` | JSON string describing preprocessing and segmentation. In `hierarchical` mode, include `rules.parent_mode` and `rules.subchunk_segmentation`. |
 | `doc_metadata` | ❌ | – | Optional JSON string describing metadata entries. The plugin ensures fields exist via Dify's metadata API, then assigns values to the created/updated document. |
 | `timeout_seconds` | ❌ | – | Per-tool timeout in seconds; falls back to the provider value when omitted. |
 | `retry_attempts` | ❌ | – | Per-tool retry count for network errors and 5xx responses; defaults to the provider setting. |
@@ -95,6 +95,35 @@ If `name` is omitted for the file tool and no filename can be derived from the f
 5. Call the corresponding Dify endpoint (`create-by-text` / `update-by-text` or `create-by-file` / `update-by-file`) with the prepared payload.  
 6. If `doc_metadata` is present, call Dify metadata APIs to create missing metadata fields and assign values to the created/updated document.  
 7. Return the JSON response with helpful defaults (`operation`, fallback `document.id` when absent).
+
+## Parent-Child Chunking
+
+For `doc_form: "hierarchical_model"`, Dify expects a full hierarchical `process_rule`. A payload that only defines `segmentation` is not sufficient: `parent_mode` and `subchunk_segmentation` are also required for child chunks to be generated.
+
+```json
+{
+  "mode": "hierarchical",
+  "rules": {
+    "pre_processing_rules": [
+      { "id": "remove_extra_spaces", "enabled": true },
+      { "id": "remove_urls_emails", "enabled": false }
+    ],
+    "segmentation": {
+      "separator": "\n\n",
+      "max_tokens": 1024,
+      "chunk_overlap": 0
+    },
+    "parent_mode": "paragraph",
+    "subchunk_segmentation": {
+      "separator": "\n",
+      "max_tokens": 256,
+      "chunk_overlap": 0
+    }
+  }
+}
+```
+
+Supported `parent_mode` values are `paragraph` and `full-doc`, matching Dify's backend contract.
 
 ## Usage Example
 
@@ -140,6 +169,7 @@ The tool returns the JSON payload produced by Dify, including the detected `oper
 - **Document name is required** – The `update` tool always needs `name`; the `upload` tool can infer it from the file metadata when omitted.  
 - **Document ID not found** – When `document_id` is provided but the dataset does not contain it, the tool raises an error before sending the update.  
 - **Invalid JSON format for process_rule** – Check quoting/escaping; the plugin expects a valid JSON string.  
+- **Invalid process_rule: Process rule subchunk_segmentation ...** – In Parent-Child mode, provide both `parent_mode` and `subchunk_segmentation`; otherwise Dify can create the document without producing child chunks.  
 - **Invalid JSON format for doc_metadata** – This parameter must contain valid JSON when passed as a string.  
 - **Missing metadata type for a new field** – If a metadata field does not already exist in the dataset and its type cannot be inferred from the provided value, include `"type": "string"`, `"number"`, or `"time"` in the entry.  
 - **Failed to create/update document: ...** – Review the Dify response for details (e.g. dataset ID mismatch, file too large, permission error).
