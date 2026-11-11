@@ -184,6 +184,33 @@ class DocMetadataParsingTests(unittest.TestCase):
         )
 
 
+class FilePayloadResolutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tool = BaseToolHarness()
+        self.context = types.SimpleNamespace(
+            headers={"Authorization": "Bearer secret"},
+            api_origin="https://example.test",
+        )
+
+    def test_keeps_plain_text_content_as_utf8_bytes(self) -> None:
+        file_bytes = self.tool._resolve_file_bytes({"content": "hello world"}, self.context)
+
+        self.assertEqual(file_bytes, b"hello world")
+
+    def test_decodes_valid_base64_content(self) -> None:
+        file_bytes = self.tool._resolve_file_bytes({"content": "aGVsbG8gd29ybGQ="}, self.context)
+
+        self.assertEqual(file_bytes, b"hello world")
+
+    def test_decodes_data_url_base64_content(self) -> None:
+        file_bytes = self.tool._resolve_file_bytes(
+            {"content": "data:text/plain;base64,aGVsbG8gd29ybGQ="},
+            self.context,
+        )
+
+        self.assertEqual(file_bytes, b"hello world")
+
+
 class ProcessRuleValidationTests(unittest.TestCase):
     def test_accepts_complete_hierarchical_process_rule(self) -> None:
         process_rule = load_process_rule(

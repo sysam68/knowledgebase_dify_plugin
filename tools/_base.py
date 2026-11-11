@@ -9,6 +9,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 from typing import Any, Mapping
 from urllib.parse import urljoin
 
@@ -27,6 +28,7 @@ DOC_LANGUAGE_OPTIONS = {"English", "Japanese", "Chinese"}
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_RETRY_ATTEMPTS = 0
+_BASE64_ALPHABET_RE = re.compile(r"^[A-Za-z0-9+/=\s]+$")
 
 
 def _coerce_optional_float(value: Any) -> float | None:
@@ -663,10 +665,10 @@ class BaseKnowledgebaseTool(Tool):
         if isinstance(content, bytes):
             return content
         if isinstance(content, str) and content:
-            try:
-                return base64.b64decode(content)
-            except (binascii.Error, ValueError):
-                return content.encode("utf-8")
+            decoded = self._decode_base64_content(content)
+            if decoded is not None:
+                return decoded
+            return content.encode("utf-8")
 
         raw_url = file_data.get("url")
         headers = self._headers_for_multipart(context.headers)
@@ -681,6 +683,27 @@ class BaseKnowledgebaseTool(Tool):
             return self._download_file_content(download_url, headers)
 
         raise ValueError("file parameter does not contain content or download url")
+
+    @staticmethod
+    def _decode_base64_content(content: str) -> bytes | None:
+        stripped = content.strip()
+        if not stripped:
+            return None
+
+        # Support data URLs while keeping plain text content untouched.
+        if stripped.startswith("data:") and ";base64," in stripped:
+            stripped = stripped.split(";base64,", 1)[1]
+
+        compact = "".join(stripped.split())
+        if len(compact) < 16 or len(compact) % 4 != 0:
+            return None
+        if not _BASE64_ALPHABET_RE.fullmatch(stripped):
+            return None
+
+        try:
+            return base64.b64decode(compact, validate=True)
+        except (binascii.Error, ValueError):
+            return None
 
     @staticmethod
     def _build_absolute_url(url: str, api_origin: str) -> str:
